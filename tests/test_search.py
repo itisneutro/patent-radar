@@ -281,7 +281,10 @@ def test_prompt_requires_verdicts_and_sources_only() -> None:
     """Промпт требует вердикт у каждого патента и запрещает факты не из рефератов."""
     system = prompts_module.SYSTEM_PROMPT
     assert prompts_module.ANALOG_VERDICT in system and prompts_module.NOT_ANALOG_VERDICT in system
-    assert "только на приведённые рефераты" in system and "назначения" in system
+    assert "Факты о патенте бери только из его реферата." in system
+    assert "назначения" in system
+    assert "только если оно явно подтверждено описанием идеи и рефератом" in system
+    assert "без повторения вердикта" in system and "ровно одну ссылку [ID]" in system
     assert "без вступления и без заключения" in system
     messages = prompts_module.build_messages(DEMO_QUERY, [dict(r, score=1.0) for r in _demo_records()])
     user = messages[1]["content"]
