@@ -245,17 +245,11 @@ class SearchPipeline:
                 **details,
             )
 
-        checked = check_reply(reply.text, context_ids)
-        paragraphs = list(checked.paragraphs)
-        verdicts = list(checked.verdicts)
-        if reply.finish_reason == "length" and paragraphs:
-            # Ответ оборван по длине: последний абзац, скорее всего, не дописан.
-            paragraphs.pop()
-            verdicts.pop()
+        checked = check_reply(reply.text, context_ids, truncated=reply.finish_reason == "length")
         if checked.removed_ids:
             logger.warning("Из пояснения убраны ссылки не на выдачу: %d", len(checked.removed_ids))
-        if not paragraphs:
-            error = "в ответе модели нет ни одного абзаца о патентах из промпта"
+        if not checked.paragraphs:
+            error = "после проверки не осталось абзацев о патентах из промпта"
             logger.warning("Пояснение отброшено: %s", error)
             return SearchOutcome(
                 self._response(request, results, compose(LLM_UNAVAILABLE_ANSWER, demo=demo)),
@@ -265,12 +259,14 @@ class SearchPipeline:
                 **details,
             )
 
-        no_analogs = all(item is False for item in verdicts)
+        no_analogs = len(checked.verdicts) == len(context_ids) and all(
+            item is False for item in checked.verdicts
+        )
         intro = NO_ANALOGS_INTRO if no_analogs else ANSWER_INTRO
         return SearchOutcome(
-            self._response(request, results, compose(intro, paragraphs, demo=demo)),
+            self._response(request, results, compose(intro, checked.paragraphs, demo=demo)),
             "no_analogs" if no_analogs else "explained",
-            verdicts=tuple(verdicts),
+            verdicts=checked.verdicts,
             removed_ids=checked.removed_ids,
             **details,
         )

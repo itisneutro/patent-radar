@@ -42,7 +42,7 @@ BENCHMARK_QUERIES = ROOT / "benchmark" / "queries.jsonl"
 RESPONSE_FIELDS = {"query", "results", "answer"}
 RESULT_FIELDS = {"id", "title", "abstract", "score", "ipc", "year"}
 #: Ссылка на патент в answer: [ID], например [DEMO-001].
-CITATION = re.compile(r"\[([^\[\]\s]+)\]")
+CITATION = re.compile(r"\[([^\[\]]+)\]")
 #: Начало абзаца о патенте: «[ID] ».
 PARAGRAPH_LEAD = re.compile(r"\[([^\[\]\s]+)\] ")
 #: Код МПК без версии, например «A01G 25/16».
@@ -313,14 +313,17 @@ def test_search_strips_query(client: TestClient) -> None:
 
 
 def test_prompt_gets_first_five_results(client: TestClient) -> None:
-    """В промпт идут первые MAX_CONTEXT_DOCS = 5 результатов, в выдаче остаются все top_k."""
+    """Пояснение ссылается только на первые пять, хотя выдача содержит все top_k."""
     sent: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content)["messages"][1]["content"])
-        return httpx.Response(200, json=completion("Нет абзацев о патентах."))
+        reply = f"[{first.id}] Аналог. Сопоставление [{first.id}, {sixth.id}]."
+        return httpx.Response(200, json=completion(reply))
 
     pipeline = SearchPipeline(load_jsonl(CORPUS), llm(handler))
+    ranked = pipeline.retrieve(SearchRequest(query=MAIN_QUERY, top_k=10))
+    first, sixth = ranked[0], ranked[MAX_CONTEXT_DOCS]
     with use_pipeline(pipeline):
         body = post_search(client, query=MAIN_QUERY, top_k=10)
     ids = result_ids(body)
@@ -328,7 +331,9 @@ def test_prompt_gets_first_five_results(client: TestClient) -> None:
     [user_message] = sent
     context_ids = re.findall(r"^\[([^\[\]\s]+)\] ", user_message, flags=re.MULTILINE)
     assert context_ids == ids[:MAX_CONTEXT_DOCS]
-    assert body["answer"] == answer_module.compose(answer_module.LLM_UNAVAILABLE_ANSWER)
+    assert body["answer"] == answer_module.compose(
+        answer_module.ANSWER_INTRO, [f"[{first.id}] Аналог. Сопоставление [{first.id}]."]
+    )
 
 
 def test_answer_check_removes_foreign_ids_and_reorders(client: TestClient) -> None:
@@ -363,6 +368,69 @@ def test_paragraph_split_after_verdict_is_merged(client: TestClient) -> None:
     )
 
 
+def test_grouped_inline_citations_are_filtered_and_normalized(client: TestClient) -> None:
+    reply = (
+        "[DEMO-002] Аналог. См. [DEMO-001, DEMO-002]. "
+        "Описание [DEMO-001, DEMO-003]. Уточнение [DEMO-404, DEMO-405]."
+    )
+    pipeline = demo_pipeline(reply_with(reply))
+    with use_pipeline(pipeline):
+        body = post_search(client, query=MAIN_QUERY, top_k=2)
+    assert body["answer"] == explanation(
+        "[DEMO-002] Аналог. См. [DEMO-001], [DEMO-002]. Описание [DEMO-001]. Уточнение."
+    )
+    assert pipeline.run(SearchRequest(query=MAIN_QUERY, top_k=2)).removed_ids == (
+        "DEMO-003", "DEMO-404", "DEMO-405"
+    )
+
+
+def test_grouped_leading_citation_is_not_a_patent_paragraph(client: TestClient) -> None:
+    reply = (
+        "[DEMO-002] Аналог. Полив по датчику.\n"
+        "[DEMO-001, DEMO-003] Не аналог. Текст сразу о двух патентах.\n"
+        "Продолжение этого текста."
+    )
+    with use_pipeline(demo_pipeline(reply_with(reply))):
+        body = post_search(client, query=MAIN_QUERY)
+    assert body["answer"] == explanation("[DEMO-002] Аналог. Полив по датчику.")
+
+
+@pytest.mark.parametrize(
+    "conflict",
+    [
+        pytest.param("Аналог. Полив по датчику. Не аналог. Другое назначение.", id="same-paragraph"),
+        pytest.param("Не аналог. Другое назначение. Аналог. Полив по датчику.", id="reverse-order"),
+        pytest.param("Аналог.\n\nНе аналог. Другое назначение.", id="continuation"),
+        pytest.param("Аналог. Полив по датчику.\n[DEMO-002] Не аналог. Другое.", id="duplicate-id"),
+        pytest.param("Аналог. Полив по датчику. Оно не решает задачу идеи пользователя.", id="explicit-denial"),
+    ],
+)
+def test_conflicting_patent_explanation_is_removed(conflict: str) -> None:
+    reply = f"[DEMO-002] {conflict}\n[DEMO-001] Не аналог. Другое назначение."
+    outcome = demo_pipeline(reply_with(reply)).run(SearchRequest(query=MAIN_QUERY, top_k=2))
+    assert outcome.status == "explained"
+    assert outcome.verdicts == (False,)
+    assert outcome.response.answer == explanation("[DEMO-001] Не аналог. Другое назначение.")
+
+
+def test_no_analogs_requires_unambiguous_verdicts_for_entire_context() -> None:
+    reply = "[DEMO-002] Не аналог. Другое.\n[DEMO-001] Не аналог ли это? В реферате мало данных."
+    outcome = demo_pipeline(reply_with(reply)).run(SearchRequest(query=MAIN_QUERY))
+    assert outcome.status == "explained"
+    assert outcome.verdicts == (False, None)
+
+    incomplete = demo_pipeline(reply_with(reply.splitlines()[0])).run(SearchRequest(query=MAIN_QUERY))
+    assert incomplete.status == "explained"
+    assert incomplete.verdicts == (False,)
+
+
+def test_negative_clause_about_feature_is_not_a_conflicting_verdict() -> None:
+    text = "Аналог. В реферате не упоминается датчик дождя. Это не аналог датчика дождя."
+    checked = answer_module.check_reply(f"[DEMO-002] {text}", DEMO_IDS)
+    assert checked.paragraphs == (f"[DEMO-002] {text}",)
+    assert checked.verdicts == (True,)
+
+
 def test_no_analogs_answer(client: TestClient) -> None:
     """У всех патентов вердикт «Не аналог.»: answer сообщает, что аналогов в корпусе нет; выдача остаётся."""
     reply = (
@@ -391,6 +459,7 @@ def test_one_analog_is_not_a_refusal() -> None:
     [
         pytest.param("Аналогов среди найденных патентов нет.", id="no-paragraphs"),
         pytest.param("[DEMO-404] Аналог. Только чужой номер.", id="only-foreign-ids"),
+        pytest.param("[DEMO-002] Аналог. Не аналог. Другое.", id="only-conflict"),
     ],
 )
 def test_reply_without_patent_paragraphs_is_unavailable(client: TestClient, reply: str) -> None:
@@ -408,6 +477,14 @@ def test_truncated_reply_drops_last_paragraph() -> None:
     outcome = pipeline.run(SearchRequest(query=MAIN_QUERY))
     assert outcome.status == "explained"
     assert outcome.response.answer == explanation(*GOOD_PARAGRAPHS[:2])
+
+
+def test_truncated_reply_drops_last_generated_paragraph_before_reordering() -> None:
+    reply = "[DEMO-001] Не аналог. Другое.\n[DEMO-002] Аналог. Полив по"
+    pipeline = demo_pipeline(reply_with(reply, finish_reason="length"))
+    outcome = pipeline.run(SearchRequest(query=MAIN_QUERY, top_k=2))
+    assert outcome.status == "explained"
+    assert outcome.response.answer == explanation("[DEMO-001] Не аналог. Другое.")
 
 
 def test_prompt_truncated_by_server_is_unavailable(client: TestClient) -> None:
