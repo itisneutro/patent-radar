@@ -37,6 +37,7 @@ from app.api.answer import (
 )
 from app.api.grounded import GROUNDED_INTRO, GROUNDED_NO_ANALOGS_INTRO, ground_explanation
 from app.api.schemas import PatentResult, SearchRequest, SearchResponse
+from app.api.verified import classify_verified
 from app.api.reranked import classify_with_reranker
 from app.api.semantic import SemanticUnavailable, classify_semantically
 from app.llm.client import STUB_REPLY, LLMClient, LLMError
@@ -208,8 +209,12 @@ class SearchPipeline:
         context = results[:MAX_CONTEXT_DOCS]
         context_ids = tuple(result.id for result in context)
         answer_mode = os.getenv("PATENT_RADAR_GROUNDED")
-        if answer_mode in {"semantic", "reranked"} and self.llm.settings.provider == "ollama":
-            classify = classify_with_reranker if answer_mode == "reranked" else classify_semantically
+        if answer_mode in {"semantic", "reranked", "verified"} and self.llm.settings.provider == "ollama":
+            classify = {
+                "verified": classify_verified,
+                "reranked": classify_with_reranker,
+                "semantic": classify_semantically,
+            }[answer_mode]
             started = time.perf_counter()
             try:
                 checked = classify(request.query, context, self.llm.settings.base_url)
