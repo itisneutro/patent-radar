@@ -20,6 +20,7 @@
 
 import json
 import logging
+import os
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,7 +35,10 @@ from app.api.answer import (
     check_reply,
     compose,
 )
+from app.api.grounded import GROUNDED_INTRO, GROUNDED_NO_ANALOGS_INTRO, ground_explanation
 from app.api.schemas import PatentResult, SearchRequest, SearchResponse
+from app.api.reranked import classify_with_reranker
+from app.api.semantic import SemanticUnavailable, classify_semantically
 from app.llm.client import STUB_REPLY, LLMClient, LLMError
 from app.llm.prompts import MAX_CONTEXT_DOCS, build_messages
 from app.search.config import MIN_SCORE, build_engine
@@ -203,6 +207,31 @@ class SearchPipeline:
         demo = any(result.id.startswith("DEMO-") for result in results)
         context = results[:MAX_CONTEXT_DOCS]
         context_ids = tuple(result.id for result in context)
+        answer_mode = os.getenv("PATENT_RADAR_GROUNDED")
+        if answer_mode in {"semantic", "reranked"} and self.llm.settings.provider == "ollama":
+            classify = classify_with_reranker if answer_mode == "reranked" else classify_semantically
+            started = time.perf_counter()
+            try:
+                checked = classify(request.query, context, self.llm.settings.base_url)
+            except SemanticUnavailable as exc:
+                logger.warning("Семантическое сравнение недоступно: %s", exc)
+                return SearchOutcome(
+                    self._response(request, results, compose(LLM_UNAVAILABLE_ANSWER, demo=demo)),
+                    "llm_error",
+                    context_ids,
+                    llm_seconds=round(time.perf_counter() - started, 2),
+                    error=str(exc),
+                )
+            no_analogs = not any(checked.verdicts)
+            intro = GROUNDED_NO_ANALOGS_INTRO if no_analogs else GROUNDED_INTRO
+            return SearchOutcome(
+                self._response(request, results, compose(intro, checked.paragraphs, demo=demo)),
+                "no_analogs" if no_analogs else "explained",
+                context_ids,
+                verdicts=checked.verdicts,
+                llm_seconds=round(time.perf_counter() - started, 2),
+            )
+
         messages = build_messages(request.query, [result.model_dump() for result in context])
         started = time.perf_counter()
         try:
@@ -246,6 +275,9 @@ class SearchPipeline:
             )
 
         checked = check_reply(reply.text, context_ids, truncated=reply.finish_reason == "length")
+        grounded = os.getenv("PATENT_RADAR_GROUNDED") == "1"
+        if grounded:
+            checked = ground_explanation(checked, context, request.query)
         if checked.removed_ids:
             logger.warning("Из пояснения убраны ссылки не на выдачу: %d", len(checked.removed_ids))
         if not checked.paragraphs:
@@ -262,7 +294,10 @@ class SearchPipeline:
         no_analogs = len(checked.verdicts) == len(context_ids) and all(
             item is False for item in checked.verdicts
         )
-        intro = NO_ANALOGS_INTRO if no_analogs else ANSWER_INTRO
+        if grounded:
+            intro = GROUNDED_NO_ANALOGS_INTRO if no_analogs else GROUNDED_INTRO
+        else:
+            intro = NO_ANALOGS_INTRO if no_analogs else ANSWER_INTRO
         return SearchOutcome(
             self._response(request, results, compose(intro, checked.paragraphs, demo=demo)),
             "no_analogs" if no_analogs else "explained",

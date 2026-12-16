@@ -810,3 +810,40 @@ def test_corpus_has_no_demo_records() -> None:
     records = load_jsonl(CORPUS)
     assert not [record["id"] for record in records if record["id"].startswith("DEMO-")]
     assert all(re.fullmatch(r"RU\d+[A-Z]\d?", record["id"]) for record in records)
+
+
+def test_grounded_search_keeps_contract_and_cites_the_correct_abstract(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATENT_RADAR_GROUNDED", "1")
+    reply = "[DEMO-002] Аналог. Станция управляет поливом с помощью лазера."
+    reply += "\n\n[OUTSIDE] Аналог. Ссылка вне контекста."
+    with use_pipeline(demo_pipeline(reply_with(reply))):
+        body = post_search(client, query=MAIN_QUERY)
+    assert set(body) == RESPONSE_FIELDS
+    assert result_ids(body) == DEMO_IDS
+    cited = body["answer"].split("\n\n")[1]
+    assert cited.startswith("[DEMO-002] Аналог.")
+    abstract = " ".join(body["results"][0]["abstract"].split())
+    quotes = re.findall("«([^»]+)»", cited)
+    assert quotes and all(quote in abstract for quote in quotes)
+    assert "лазера" not in body["answer"]
+    assert "[OUTSIDE]" not in body["answer"]
+    assert body["answer"].endswith(DISCLAIMER)
+
+
+@pytest.mark.parametrize("negative_count,finish_reason,expected_refusal", [
+    (3, "stop", True),
+    (2, "stop", False),
+    (3, "length", False),
+])
+def test_grounded_search_only_refuses_when_all_verdicts_are_complete(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+    negative_count: int, finish_reason: str, expected_refusal: bool,
+) -> None:
+    monkeypatch.setenv("PATENT_RADAR_GROUNDED", "1")
+    reply = "\n\n".join(f"[{identifier}] Не аналог." for identifier in DEMO_IDS[:negative_count])
+    with use_pipeline(demo_pipeline(reply_with(reply, finish_reason=finish_reason))):
+        body = post_search(client, query=MAIN_QUERY)
+    assert result_ids(body) == DEMO_IDS
+    assert ("Аналогов в корпусе не найдено" in body["answer"]) is expected_refusal

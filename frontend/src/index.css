@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Дизайн «радар». Тёмная тема по умолчанию: глубокий тёмно-синий фон и бирюзовый акцент,
+ * Дизайн «радар». Тёмная тема по умолчанию: глубокий тёмно-синий фон и синий акцент,
  * как на экране радара. Светлая тема — по переключателю в шапке (например, для проектора).
  * Цвета — переменные: тему меняет атрибут data-theme на <html> (см. src/lib/theme.ts).
  * Контраст по WCAG AA проверен расчётом для обеих тем: текст ≥ 4.5:1 к фону и подложкам,
@@ -41,21 +41,21 @@
   --c-ink: #e6f0ff;
   --c-ink-soft: #b3c3db;
   --c-muted: #8fa4c2;
-  --c-accent: #33e6c1;
-  --c-accent-strong: #7af0d8;
-  --c-accent-ink: #03121e;
-  --c-signal: #17a98c;
+  --c-accent: #a0b7ff;
+  --c-accent-strong: #c3d1ff;
+  --c-accent-ink: #101b38;
+  --c-signal: #82a3ff;
   --c-danger: #ff7b8b;
   --c-warn: #f8c25c;
   /* Свечение акцента и линии радара: декоративные, к контрасту текста не относятся. */
-  --c-glow: rgb(51 230 193 / 0.16);
-  --c-grid: rgb(51 230 193 / 0.24);
+  --c-glow: rgb(125 151 242 / 0.11);
+  --c-grid: rgb(137 165 255 / 0.25);
   --c-haze: rgb(64 120 255 / 0.1);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --c-bg: #eef3f8;
+  --c-bg: #ffffff;
   --c-surface: #ffffff;
   --c-raised: #f3f7fb;
   --c-line: #d5dfeb;
@@ -63,14 +63,14 @@
   --c-ink: #0b192d;
   --c-ink-soft: #33465e;
   --c-muted: #536781;
-  --c-accent: #0a7568;
-  --c-accent-strong: #075a50;
+  --c-accent: #2851c7;
+  --c-accent-strong: #203f9f;
   --c-accent-ink: #ffffff;
-  --c-signal: #00897a;
+  --c-signal: #4165cd;
   --c-danger: #b42318;
   --c-warn: #875000;
-  --c-glow: rgb(10 117 104 / 0.12);
-  --c-grid: rgb(10 117 104 / 0.3);
+  --c-glow: rgb(40 81 199 / 0.07);
+  --c-grid: rgb(40 81 199 / 0.22);
   --c-haze: rgb(64 120 255 / 0.06);
 }
 
