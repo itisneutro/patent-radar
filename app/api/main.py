@@ -14,6 +14,7 @@ POST /search ищет по корпусу и поясняет первые 5 р�
 """
 
 import math
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Final
@@ -26,6 +27,10 @@ from fastapi.openapi.models import Example
 from fastapi.responses import JSONResponse
 
 from app import __version__
+from app.api.multiview import MultiPipeline
+from app.api.grounded_rag import RagPipeline
+from app.api.balanced import BalancedPipeline
+from app.api.proof import ProofPipeline
 from app.api.pipeline import SearchPipeline
 from app.api.schemas import HealthResponse, SearchMode, SearchRequest, SearchResponse
 
@@ -34,7 +39,12 @@ from app.api.schemas import HealthResponse, SearchMode, SearchRequest, SearchRes
 load_dotenv()
 
 #: Режим поиска, который сообщает /health: с КТ2 — поиск BM25 по корпусу.
-SEARCH_MODE: Final[SearchMode] = "bm25"
+SEARCH_MODE: Final[SearchMode] = (
+    "grounded_rag" if os.getenv("PATENT_RADAR_SEARCH") == "grounded_rag" else
+    "balanced" if os.getenv("PATENT_RADAR_SEARCH") == "balanced" else
+    "proof" if os.getenv("PATENT_RADAR_SEARCH") == "proof" else
+    "multiview" if os.getenv("PATENT_RADAR_SEARCH") == "multiview" else "bm25"
+)
 
 #: Основной пример: идея своими словами на тему корпуса «полив и влажность почвы» (A01G).
 MAIN_QUERY: Final = (
@@ -79,7 +89,8 @@ SEARCH_EXAMPLES: Final[dict[str, Example]] = {
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """При старте: корпус, индекс BM25 и клиент LLM (SearchPipeline.from_corpus)."""
-    application.state.pipeline = SearchPipeline.from_corpus()
+    factory = {"grounded_rag": RagPipeline, "balanced": BalancedPipeline, "proof": ProofPipeline, "multiview": MultiPipeline}.get(SEARCH_MODE, SearchPipeline)
+    application.state.pipeline = factory.from_corpus()
     yield
 
 
@@ -125,7 +136,7 @@ def health() -> HealthResponse:
 @app.post(
     "/search",
     summary="Поиск похожих патентов",
-    response_description="Выдача по убыванию score и пояснение answer",
+    response_description="Выдача в порядке поиска и пояснение answer",
 )
 def search(
     request: Annotated[SearchRequest, Body(openapi_examples=SEARCH_EXAMPLES)],

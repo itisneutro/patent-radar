@@ -92,7 +92,7 @@ export function PatentPage({ id, lastResult, onEdit }: PatentPageProps) {
               </dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-muted">Оценка BM25:</dt>
+              <dt className="text-muted">Лексическая оценка BM25:</dt>
               <dd className="num font-semibold text-ink">{formatScore(patent.score)}</dd>
             </div>
           </dl>

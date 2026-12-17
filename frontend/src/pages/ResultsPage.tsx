@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { API_MODE } from '../api/client'
 import type { SearchRequest } from '../api/types'
 import { AnswerText, LlmPanel } from '../components/AnswerText'
 import { DemoBanner } from '../components/DemoBanner'
@@ -28,6 +29,16 @@ const RESULTS_GRID = 'mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1.15fr)
  * «Запрос отклонён». Вверху каждого состояния — строка «Запрос» и строка фильтров.
  */
 export function ResultsPage({ request, search, onEdit, onResetFilters, onRetry }: ResultsPageProps) {
+  const [hybrid, setHybrid] = useState(false)
+  useEffect(() => {
+    if (API_MODE !== 'api') return
+    const controller = new AbortController()
+    fetch('/api/health', { signal: controller.signal })
+      .then((response) => response.json())
+      .then((data) => setHybrid(['multiview', 'proof', 'balanced', 'grounded_rag'].includes(data.mode)))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
   const editButton = (
     <button type="button" onClick={onEdit} className={buttonSecondary}>
       Изменить запрос
@@ -109,6 +120,12 @@ export function ResultsPage({ request, search, onEdit, onResetFilters, onRetry }
       <h1 className="sr-only">Выдача</h1>
       {results.some((patent) => isDemoId(patent.id)) && <DemoBanner className="mb-5" />}
       <QuerySummary query={response.query} request={request} action={editButton} />
+      {hybrid && (
+        <p className="mt-4 text-sm text-ink-soft">
+          Гибридный поиск · BM25 показывает совпадение слов. Позиция учитывает и смысл запроса.
+          При сбое векторной модели используется BM25.
+        </p>
+      )}
 
       <div className={RESULTS_GRID}>
         <LlmPanel titleId="summary-title" title="Сводка" className="lg:sticky lg:top-24">

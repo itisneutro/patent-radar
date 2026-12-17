@@ -49,7 +49,7 @@ export function ResultCards({ results, labelledBy }: ResultCardsProps) {
 
             <div className="mt-auto pt-5">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="caps">Оценка BM25</span>
+                <span className="caps">Лексическая оценка BM25</span>
                 <span className="num text-[15px] font-semibold text-ink">{formatScore(patent.score)}</span>
               </div>
               <RelevanceBar score={patent.score} max={maxScore} className="mt-2" />

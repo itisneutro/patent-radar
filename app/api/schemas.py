@@ -35,7 +35,7 @@ QUERY_TOO_LONG_MESSAGE: Final = (
 YEAR_RANGE_MESSAGE: Final = "Начальный год не может быть больше конечного."
 
 #: Режим поиска в ответе /health: "bm25" — поиск по корпусу (с КТ2; на КТ1 был "stub").
-SearchMode = Literal["bm25"]
+SearchMode = Literal["bm25", "multiview", "proof", "balanced", "grounded_rag"]
 
 
 def count_words(text: str) -> int:
@@ -151,7 +151,7 @@ class SearchResponse(BaseModel):
 
     query: str = Field(description="Запрос пользователя после обрезки пробелов.")
     results: list[PatentResult] = Field(
-        description="Патенты по убыванию score (при равенстве — по id), не больше top_k.",
+        description="Патенты в порядке поиска. При multiview, proof, balanced и grounded_rag score показывает только BM25, не больше top_k.",
     )
     answer: str = Field(
         description=(
@@ -169,5 +169,5 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = Field(description="Сервис запущен и отвечает.")
     version: str = Field(description="Версия приложения (app.__version__).")
     mode: SearchMode = Field(
-        description="Режим поиска: bm25 — собственный BM25 по корпусу рефератов.",
+        description="Режим поиска: bm25 — собственный BM25, multiview, proof, balanced и grounded_rag — гибридный поиск.",
     )

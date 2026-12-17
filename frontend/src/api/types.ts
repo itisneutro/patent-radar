@@ -48,7 +48,7 @@ export interface PatentResult {
 export interface SearchResponse {
   /** Запрос пользователя после обрезки пробелов. */
   query: string
-  /** Патенты по убыванию score (при равенстве — по id), не больше top_k. */
+  /** Патенты в порядке API, score — лексическая оценка, не больше top_k. */
   results: PatentResult[]
   /**
    * Пояснение LLM — простой текст без Markdown, абзацы разделены пустой строкой (\n\n):
